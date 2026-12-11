@@ -3,7 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getServerSession } from "@/lib/session";
-import { createTask, deleteTask, toggleTask, updateTask } from "@/lib/tasks";
+import {
+  parseTaskPriority,
+  parseTaskStatus,
+  type TaskStatus,
+} from "@/lib/task-types";
+import {
+  changeTaskStatus,
+  createTask,
+  deleteTask,
+  toggleTask,
+  updateTask,
+} from "@/lib/tasks";
 
 export type TaskActionState = {
   error?: string;
@@ -18,6 +29,12 @@ async function requireSession() {
   return session;
 }
 
+function normalizeDueDate(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+}
+
 export async function createTaskAction(
   _prevState: TaskActionState,
   formData: FormData,
@@ -25,6 +42,8 @@ export async function createTaskAction(
   const session = await requireSession();
   const title = String(formData.get("title") ?? "").trim();
   const rawDescription = String(formData.get("description") ?? "").trim();
+  const priority = parseTaskPriority(formData.get("priority"));
+  const dueDate = normalizeDueDate(String(formData.get("dueDate") ?? ""));
 
   if (!title) {
     return { error: "El título de la tarea es obligatorio." };
@@ -36,7 +55,12 @@ export async function createTaskAction(
     return { error: "La descripción no puede superar los 500 caracteres." };
   }
 
-  await createTask(session.user.id, title, rawDescription || null);
+  await createTask(session.user.id, {
+    title,
+    description: rawDescription || null,
+    priority,
+    dueDate,
+  });
   revalidatePath("/dashboard");
   return { success: "Tarea creada." };
 }
@@ -48,14 +72,29 @@ export async function toggleTaskAction(taskId: string): Promise<void> {
   revalidatePath("/dashboard");
 }
 
+export async function changeTaskStatusAction(
+  taskId: string,
+  nextStatus: TaskStatus,
+): Promise<void> {
+  const session = await requireSession();
+  if (!taskId) return;
+  await changeTaskStatus(session.user.id, taskId, parseTaskStatus(nextStatus));
+  revalidatePath("/dashboard");
+}
+
 export async function updateTaskAction(
   taskId: string,
-  title: string,
-  description: string,
+  input: {
+    title: string;
+    description: string;
+    priority: string;
+    status: string;
+    dueDate: string;
+  },
 ): Promise<{ error?: string }> {
   const session = await requireSession();
-  const cleanTitle = title.trim();
-  const cleanDescription = description.trim();
+  const cleanTitle = input.title.trim();
+  const cleanDescription = input.description.trim();
 
   if (!taskId || !cleanTitle) {
     return { error: "El título es obligatorio." };
@@ -63,13 +102,18 @@ export async function updateTaskAction(
   if (cleanTitle.length > 120) {
     return { error: "El título no puede superar los 120 caracteres." };
   }
+  if (cleanDescription.length > 500) {
+    return { error: "La descripción no puede superar los 500 caracteres." };
+  }
 
-  const updated = await updateTask(
-    session.user.id,
-    taskId,
-    cleanTitle,
-    cleanDescription || null,
-  );
+  const updated = await updateTask(session.user.id, taskId, {
+    title: cleanTitle,
+    description: cleanDescription || null,
+    priority: parseTaskPriority(input.priority),
+    status: parseTaskStatus(input.status),
+    dueDate: normalizeDueDate(input.dueDate),
+  });
+
   if (!updated) {
     return { error: "No se encontró la tarea o no tienes permiso." };
   }
