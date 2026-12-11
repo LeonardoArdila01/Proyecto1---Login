@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
+import { admin } from "better-auth/plugins/admin";
 import { pool } from "./db";
 
 export const auth = betterAuth({
@@ -14,5 +15,11 @@ export const auth = betterAuth({
       maxAge: 5 * 60,
     },
   },
-  plugins: [nextCookies()], // Mantener al final para gestionar cookies desde Server Actions
+  plugins: [
+    admin({
+      defaultRole: "user",
+      adminRoles: ["admin"],
+    }),
+    nextCookies(), // Mantener siempre al final para gestionar cookies desde Server Actions
+  ],
 });
