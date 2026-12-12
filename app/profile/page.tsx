@@ -43,7 +43,11 @@ async function ProfileContent() {
           <span className="font-semibold text-zinc-900 dark:text-zinc-100">
             Rol asignado:
           </span>{" "}
-          <code className="font-mono">{userRole}</code>
+          <code className="font-mono">{userRole}</code> ·{" "}
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Correo:
+          </span>{" "}
+          {session.user.emailVerified ? "Verificado" : "Pendiente"}
         </p>
       </div>
     </>
