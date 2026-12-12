@@ -9,6 +9,8 @@ export type AdminUserRow = {
   name: string;
   email: string;
   role: string;
+  banned: boolean;
+  emailVerified: boolean;
   createdAt: string;
 };
 
@@ -20,24 +22,26 @@ type AdminUsersTableProps = {
 export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) {
   const router = useRouter();
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleRoleChange(userId: string, nextRole: "admin" | "user") {
+  async function runAdminAction(
+    userId: string,
+    action: () => Promise<{ error?: { message?: string } | null }>,
+    fallbackMessage: string,
+  ) {
     setError(null);
     setBusyUserId(userId);
     try {
-      const { error: roleError } = await authClient.admin.setRole({
-        userId,
-        role: nextRole,
-      });
-
-      if (roleError) {
-        setError(roleError.message ?? "No se pudo cambiar el rol.");
+      const { error: actionError } = await action();
+      if (actionError) {
+        setError(actionError.message ?? fallbackMessage);
         return;
       }
+      setConfirmDeleteId(null);
       router.refresh();
     } catch {
-      setError("Error inesperado al actualizar el rol.");
+      setError("Error inesperado al comunicarse con el servidor.");
     } finally {
       setBusyUserId(null);
     }
@@ -60,8 +64,9 @@ export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) 
             <tr>
               <th className="px-4 py-3 font-medium">Usuario</th>
               <th className="px-4 py-3 font-medium">Correo</th>
+              <th className="px-4 py-3 font-medium">Estado</th>
               <th className="px-4 py-3 font-medium">Rol</th>
-              <th className="px-4 py-3 font-medium text-right">Acción</th>
+              <th className="px-4 py-3 text-right font-medium">Acciones</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -69,6 +74,8 @@ export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) 
               const isSelf = u.id === currentUserId;
               const isAdmin = u.role === "admin";
               const targetRole = isAdmin ? "user" : "admin";
+              const isBusy = busyUserId === u.id;
+              const isConfirmingDelete = confirmDeleteId === u.id;
 
               return (
                 <tr key={u.id} className="bg-white dark:bg-zinc-900">
@@ -79,7 +86,21 @@ export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) 
                     )}
                   </td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
-                    {u.email}
+                    <div>{u.email}</div>
+                    <span className="text-[11px] text-zinc-400">
+                      {u.emailVerified ? "Verificado" : "Sin verificar"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={
+                        u.banned
+                          ? "inline-flex rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950/60 dark:text-red-300"
+                          : "inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      }
+                    >
+                      {u.banned ? "Suspendido" : "Activo"}
+                    </span>
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -93,18 +114,87 @@ export function AdminUsersTable({ users, currentUserId }: AdminUsersTableProps) 
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      disabled={isSelf || busyUserId === u.id}
-                      onClick={() => handleRoleChange(u.id, targetRole)}
-                      className="cursor-pointer rounded-lg border border-zinc-300 px-3 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                    >
-                      {busyUserId === u.id
-                        ? "Actualizando..."
-                        : isAdmin
-                          ? "Pasar a user"
-                          : "Hacer admin"}
-                    </button>
+                    {isConfirmingDelete ? (
+                      <div className="inline-flex items-center gap-2">
+                        <span className="text-xs text-red-600 dark:text-red-400">
+                          ¿Eliminar?
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            runAdminAction(
+                              u.id,
+                              () => authClient.admin.removeUser({ userId: u.id }),
+                              "No se pudo eliminar la cuenta.",
+                            )
+                          }
+                          className="cursor-pointer rounded-lg bg-red-600 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {isBusy ? "Eliminando..." : "Confirmar"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="cursor-pointer rounded-lg border border-zinc-300 px-2.5 py-1 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:text-zinc-300"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="inline-flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isSelf || isBusy}
+                          onClick={() =>
+                            runAdminAction(
+                              u.id,
+                              () =>
+                                authClient.admin.setRole({
+                                  userId: u.id,
+                                  role: targetRole,
+                                }),
+                              "No se pudo cambiar el rol.",
+                            )
+                          }
+                          className="cursor-pointer rounded-lg border border-zinc-300 px-2.5 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                          {isAdmin ? "Pasar a user" : "Hacer admin"}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isSelf || isBusy}
+                          onClick={() =>
+                            runAdminAction(
+                              u.id,
+                              () =>
+                                u.banned
+                                  ? authClient.admin.unbanUser({ userId: u.id })
+                                  : authClient.admin.banUser({
+                                      userId: u.id,
+                                      banReason:
+                                        "Suspendido por un administrador",
+                                    }),
+                              "No se pudo actualizar el estado del usuario.",
+                            )
+                          }
+                          className="cursor-pointer rounded-lg border border-amber-300 px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                        >
+                          {u.banned ? "Reactivar" : "Suspender"}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isSelf || isBusy}
+                          onClick={() => setConfirmDeleteId(u.id)}
+                          className="cursor-pointer rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               );

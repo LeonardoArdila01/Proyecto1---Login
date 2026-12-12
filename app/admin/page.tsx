@@ -55,6 +55,8 @@ async function AdminContent() {
     name: u.name,
     email: u.email,
     role: u.role ?? "user",
+    banned: Boolean(u.banned),
+    emailVerified: Boolean(u.emailVerified),
     createdAt: new Date(u.createdAt).toISOString(),
   }));
 
@@ -71,8 +73,8 @@ async function AdminContent() {
           Panel de Administración
         </h1>
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Usuarios registrados en PostgreSQL ({result.total}). Solo accesible para cuentas con rol{" "}
-          <code className="font-mono">admin</code>.
+          Usuarios registrados en PostgreSQL ({result.total}). Desde aquí puedes
+          cambiar roles, suspender cuentas o eliminar usuarios (en cascada).
         </p>
       </div>
 
@@ -84,7 +86,7 @@ async function AdminContent() {
 export default function AdminPage() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-zinc-950">
-      <div className="w-full max-w-4xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="w-full max-w-5xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <Suspense
           fallback={
             <div className="py-8 text-center text-sm text-zinc-500">
