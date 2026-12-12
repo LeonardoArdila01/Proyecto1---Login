@@ -1,13 +1,16 @@
 "use server";
 
+import { metric } from "@vercel/functions";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { sendAuthEmail } from "@/lib/email";
 import { hasTicketPermission } from "@/lib/permissions";
 import { getActiveOrgContext } from "@/lib/session";
 import {
   parseTicketCategory,
   parseTicketPriority,
   parseTicketStatus,
+  PRIORITY_LABELS,
   type TicketPriority,
   type TicketStatus,
 } from "@/lib/ticket-types";
@@ -54,6 +57,41 @@ function revalidateTicketRoutes(ticketId?: string) {
   }
 }
 
+async function notifyTicketAssigned(params: {
+  toEmail: string;
+  assigneeName: string;
+  assignerName: string;
+  orgName: string;
+  ticketId: string;
+  ticketCode: string;
+  ticketTitle: string;
+  priority: TicketPriority;
+}) {
+  const baseUrl = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+  const ticketUrl = `${baseUrl}/dashboard/tickets/${params.ticketId}`;
+  const priorityLabel = PRIORITY_LABELS[params.priority] ?? params.priority;
+
+  try {
+    await sendAuthEmail({
+      to: params.toEmail,
+      subject: `[${params.ticketCode}] Ticket asignado — ${params.orgName}`,
+      heading: `Hola, ${params.assigneeName}`,
+      intro: `${params.assignerName} te asignó el ticket ${params.ticketCode} ("${params.ticketTitle}") con prioridad ${priorityLabel} en ${params.orgName}. Ingresa al detalle del caso para registrar avances o notas técnicas.`,
+      ctaLabel: `Ver ticket ${params.ticketCode}`,
+      ctaUrl: ticketUrl,
+      footerNote:
+        "Notificación operativa automática de MesaOps. Si no esperabas esta asignación, consulta con el coordinador de tu empresa.",
+    });
+  } catch (err) {
+    // En entorno de pruebas de Resend sin dominio verificado propio, solo se entregan correos
+    // al titular de la cuenta Resend; evitamos revertir la asignación ya confirmada en PostgreSQL.
+    console.warn(
+      "[tickets] No se pudo enviar notificación de asignación por correo (la asignación sigue guardada en DB):",
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
 export async function createTicketAction(
   _prevState: TicketActionState,
   formData: FormData,
@@ -79,11 +117,10 @@ export async function createTicketAction(
   }
 
   // Solo quien tiene permiso "assign" puede preasignar al crear el ticket
-  let assignedToId: string | null = null;
-  if (requestedAssignee && hasTicketPermission(role, "assign")) {
-    const validMember = org.members.some((m) => m.userId === requestedAssignee);
-    if (validMember) assignedToId = requestedAssignee;
-  }
+  const assignedMember =
+    requestedAssignee && hasTicketPermission(role, "assign")
+      ? (org.members.find((m) => m.userId === requestedAssignee) ?? null)
+      : null;
 
   const created = await createTicket({
     organizationId: org.id,
@@ -93,9 +130,25 @@ export async function createTicketAction(
     category,
     priority,
     requesterName: requesterName || null,
-    assignedToId,
+    assignedToId: assignedMember?.userId ?? null,
+    assigneeName: assignedMember?.name ?? null,
     dueDate,
   });
+
+  metric("tickets.created", 1, { priority, category });
+
+  if (assignedMember) {
+    await notifyTicketAssigned({
+      toEmail: assignedMember.email,
+      assigneeName: assignedMember.name,
+      assignerName: user.name,
+      orgName: org.name,
+      ticketId: created.id,
+      ticketCode: created.code,
+      ticketTitle: created.title,
+      priority: created.priority,
+    });
+  }
 
   revalidateTicketRoutes(created.id);
   return { success: `Ticket ${created.code} creado.` };
@@ -116,7 +169,10 @@ export async function updateTicketStatusAction(
     return { error: "Ticket no encontrado o fuera de tu acceso." };
   }
 
-  await updateTicketStatus(org.id, ticketId, parseTicketStatus(nextStatus));
+  const parsedStatus = parseTicketStatus(nextStatus);
+  await updateTicketStatus(org.id, ticketId, parsedStatus, user.id);
+  metric("tickets.status_changed", 1, { status: parsedStatus });
+
   revalidateTicketRoutes(ticketId);
   return {};
 }
@@ -125,20 +181,23 @@ export async function updateTicketPriorityAction(
   ticketId: string,
   nextPriority: TicketPriority,
 ): Promise<{ error?: string }> {
-  const { org, role } = await requireActiveOrg();
+  const { user, org, role } = await requireActiveOrg();
   if (!hasTicketPermission(role, "assign")) {
     return {
       error: "Solo Jefes de Operaciones o Coordinadores pueden cambiar la prioridad.",
     };
   }
 
+  const parsedPriority = parseTicketPriority(nextPriority);
   const updated = await updateTicketPriority(
     org.id,
     ticketId,
-    parseTicketPriority(nextPriority),
+    parsedPriority,
+    user.id,
   );
   if (!updated) return { error: "No se encontró el ticket." };
 
+  metric("tickets.priority_changed", 1, { priority: parsedPriority });
   revalidateTicketRoutes(ticketId);
   return {};
 }
@@ -168,14 +227,42 @@ export async function assignTicketAction(
     };
   }
 
-  if (targetUserId) {
-    const validMember = org.members.some((m) => m.userId === targetUserId);
-    if (!validMember) {
-      return { error: "El usuario seleccionado no pertenece a esta empresa." };
-    }
+  const cleanTargetId = targetUserId || null;
+  const assignedMember = cleanTargetId
+    ? (org.members.find((m) => m.userId === cleanTargetId) ?? null)
+    : null;
+
+  if (cleanTargetId && !assignedMember) {
+    return { error: "El usuario seleccionado no pertenece a esta empresa." };
   }
 
-  await assignTicket(org.id, ticketId, targetUserId || null);
+  const changedAssignee = (ticket.assignedToId ?? null) !== cleanTargetId;
+
+  await assignTicket(
+    org.id,
+    ticketId,
+    cleanTargetId,
+    user.id,
+    assignedMember?.name ?? null,
+  );
+
+  metric("tickets.assigned", 1, {
+    action: cleanTargetId ? "assign" : "unassign",
+  });
+
+  if (changedAssignee && assignedMember) {
+    await notifyTicketAssigned({
+      toEmail: assignedMember.email,
+      assigneeName: assignedMember.name,
+      assignerName: user.name,
+      orgName: org.name,
+      ticketId: ticket.id,
+      ticketCode: ticket.code,
+      ticketTitle: ticket.title,
+      priority: ticket.priority,
+    });
+  }
+
   revalidateTicketRoutes(ticketId);
   return {};
 }
@@ -228,6 +315,10 @@ export async function addTicketCommentAction(
     authorId: user.id,
     body,
     isInternal,
+  });
+
+  metric("tickets.comment_added", 1, {
+    visibility: isInternal ? "internal" : "public",
   });
 
   revalidateTicketRoutes(ticketId);

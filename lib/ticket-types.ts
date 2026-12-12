@@ -56,6 +56,25 @@ export type TicketCommentItem = {
   createdAt: string;
 };
 
+export const TICKET_ACTIVITY_ACTIONS = [
+  "created",
+  "status_changed",
+  "priority_changed",
+  "assigned",
+] as const;
+export type TicketActivityAction = (typeof TICKET_ACTIVITY_ACTIONS)[number];
+
+export type TicketActivityItem = {
+  id: string;
+  ticketId: string;
+  actorId: string | null;
+  actorName: string;
+  action: TicketActivityAction;
+  fromValue: string | null;
+  toValue: string | null;
+  createdAt: string;
+};
+
 export type TicketStats = {
   total: number;
   open: number;

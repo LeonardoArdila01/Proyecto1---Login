@@ -1,6 +1,13 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import {
+  useActionState,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -23,6 +30,7 @@ import {
   STATUS_LABELS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
+  type TicketActivityItem,
   type TicketCommentItem,
   type TicketItem,
   type TicketPriority,
@@ -32,14 +40,144 @@ import {
 type TicketDetailPanelProps = {
   ticket: TicketItem;
   comments: TicketCommentItem[];
+  activities: TicketActivityItem[];
   members: OrgMemberSummary[];
   currentUserId: string;
   memberRole: OrgRoleKey;
 };
 
+type TimelineFilter = "all" | "comments" | "audit";
+
+type TimelineEntry =
+  | { kind: "comment"; createdAt: string; item: TicketCommentItem }
+  | { kind: "activity"; createdAt: string; item: TicketActivityItem };
+
+function formatStatusLabel(value: string | null): string {
+  if (!value) return "—";
+  return STATUS_LABELS[value as TicketStatus] ?? value;
+}
+
+function formatPriorityLabel(value: string | null): string {
+  if (!value) return "—";
+  return PRIORITY_LABELS[value as TicketPriority] ?? value;
+}
+
+function describeActivity(
+  activity: TicketActivityItem,
+  fallbackCode: string,
+): { badge: string; badgeClass: string; summary: React.ReactNode } {
+  switch (activity.action) {
+    case "created":
+      return {
+        badge: "Creación",
+        badgeClass:
+          "bg-violet-100 text-violet-800 dark:bg-violet-950/70 dark:text-violet-300",
+        summary: (
+          <>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {activity.actorName}
+            </span>{" "}
+            registró el ticket{" "}
+            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+              {activity.toValue ?? fallbackCode}
+            </span>{" "}
+            en la mesa de soporte.
+          </>
+        ),
+      };
+    case "status_changed":
+      return {
+        badge: "Estado",
+        badgeClass:
+          "bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300",
+        summary: (
+          <>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {activity.actorName}
+            </span>{" "}
+            cambió el estado de{" "}
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {formatStatusLabel(activity.fromValue)}
+            </span>{" "}
+            →{" "}
+            <span className="font-semibold text-teal-700 dark:text-teal-300">
+              {formatStatusLabel(activity.toValue)}
+            </span>
+            .
+          </>
+        ),
+      };
+    case "priority_changed":
+      return {
+        badge: "Prioridad",
+        badgeClass:
+          "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300",
+        summary: (
+          <>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {activity.actorName}
+            </span>{" "}
+            ajustó la prioridad de{" "}
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {formatPriorityLabel(activity.fromValue)}
+            </span>{" "}
+            →{" "}
+            <span className="font-semibold text-rose-700 dark:text-rose-300">
+              {formatPriorityLabel(activity.toValue)}
+            </span>
+            .
+          </>
+        ),
+      };
+    case "assigned":
+      return {
+        badge: "Asignación",
+        badgeClass:
+          "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300",
+        summary:
+          !activity.fromValue && activity.toValue ? (
+            <>
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {activity.actorName}
+              </span>{" "}
+              asignó el caso a{" "}
+              <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                {activity.toValue}
+              </span>
+              .
+            </>
+          ) : activity.fromValue && activity.toValue ? (
+            <>
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {activity.actorName}
+              </span>{" "}
+              reasignó el caso de{" "}
+              <span className="font-medium text-slate-800 dark:text-slate-200">
+                {activity.fromValue}
+              </span>{" "}
+              →{" "}
+              <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                {activity.toValue}
+              </span>
+              .
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                {activity.actorName}
+              </span>{" "}
+              dejó el caso sin asignar
+              {activity.fromValue ? ` (antes: ${activity.fromValue})` : ""}.
+            </>
+          ),
+      };
+  }
+}
+
 export function TicketDetailPanel({
   ticket,
   comments,
+  activities,
   members,
   currentUserId,
   memberRole,
@@ -53,12 +191,47 @@ export function TicketDetailPanel({
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
 
   useEffect(() => {
     if (commentState?.success) {
       commentFormRef.current?.reset();
     }
   }, [commentState]);
+
+  const timeline = useMemo<TimelineEntry[]>(() => {
+    const entries: TimelineEntry[] = [
+      ...activities.map((item) => ({
+        kind: "activity" as const,
+        createdAt: item.createdAt,
+        item,
+      })),
+      ...comments.map((item) => ({
+        kind: "comment" as const,
+        createdAt: item.createdAt,
+        item,
+      })),
+    ];
+
+    return entries.sort((a, b) => {
+      const diff =
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      if (diff !== 0) return diff;
+      if (a.kind === "activity" && a.item.action === "created") return -1;
+      if (b.kind === "activity" && b.item.action === "created") return 1;
+      return 0;
+    });
+  }, [activities, comments]);
+
+  const visibleEntries = useMemo(() => {
+    if (timelineFilter === "comments") {
+      return timeline.filter((entry) => entry.kind === "comment");
+    }
+    if (timelineFilter === "audit") {
+      return timeline.filter((entry) => entry.kind === "activity");
+    }
+    return timeline;
+  }, [timeline, timelineFilter]);
 
   const canAssign = hasTicketPermission(memberRole, "assign");
   const canUpdateStatus = hasTicketPermission(memberRole, "update_status");
@@ -289,51 +462,143 @@ export function TicketDetailPanel({
         </div>
       </div>
 
-      {/* Bitácora de comentarios */}
+      {/* Línea de Tiempo Unificada (Auditoría + Bitácora) */}
       <div className="space-y-4">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-          Bitácora de seguimiento ({comments.length})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Línea de tiempo y bitácora ({timeline.length})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Historial automático de auditoría combinado con las notas técnicas del equipo.
+            </p>
+          </div>
 
-        {comments.length === 0 ? (
+          <div className="inline-flex rounded-xl border border-stone-200/90 bg-white/70 p-1 text-xs dark:border-slate-800 dark:bg-slate-900/70">
+            <button
+              type="button"
+              onClick={() => setTimelineFilter("all")}
+              className={`cursor-pointer rounded-lg px-3 py-1 font-medium transition ${
+                timelineFilter === "all"
+                  ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              }`}
+            >
+              Todo ({timeline.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimelineFilter("comments")}
+              className={`cursor-pointer rounded-lg px-3 py-1 font-medium transition ${
+                timelineFilter === "comments"
+                  ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              }`}
+            >
+              Notas ({comments.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimelineFilter("audit")}
+              className={`cursor-pointer rounded-lg px-3 py-1 font-medium transition ${
+                timelineFilter === "audit"
+                  ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              }`}
+            >
+              Auditoría ({activities.length})
+            </button>
+          </div>
+        </div>
+
+        {visibleEntries.length === 0 ? (
           <p className="rounded-xl border border-dashed border-stone-300 p-6 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-            Aún no hay comentarios ni notas técnicas en este caso.
+            {timelineFilter === "comments"
+              ? "Aún no hay comentarios ni notas técnicas en este caso."
+              : timelineFilter === "audit"
+                ? "No hay eventos de auditoría registrados para este ticket."
+                : "Aún no hay actividad registrada en este caso."}
           </p>
         ) : (
-          <ul className="space-y-3">
-            {comments.map((c) => (
-              <li
-                key={c.id}
-                className={
-                  c.isInternal
-                    ? "rounded-xl border border-amber-200 bg-amber-50/80 p-4 dark:border-amber-900/50 dark:bg-amber-950/30"
-                    : "rounded-xl border border-stone-200/80 bg-white/80 p-4 dark:border-slate-800 dark:bg-slate-900/70"
-                }
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">
-                      {c.authorName}
-                    </span>
-                    {c.isInternal && (
-                      <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
-                        Nota interna técnica
+          <ol className="relative space-y-3 border-l-2 border-violet-200/80 pl-4 dark:border-slate-800">
+            {visibleEntries.map((entry) => {
+              if (entry.kind === "activity") {
+                const a = entry.item;
+                const meta = describeActivity(a, ticket.code);
+                return (
+                  <li
+                    key={`act-${a.id}`}
+                    className="relative rounded-xl border border-stone-200/70 bg-stone-50/75 px-4 py-3 text-xs text-slate-600 dark:border-slate-800/90 dark:bg-slate-900/50 dark:text-slate-300"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[22px] top-4 h-2.5 w-2.5 rounded-full border-2 border-white bg-violet-500 dark:border-slate-950 dark:bg-teal-400"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.badgeClass}`}
+                        >
+                          {meta.badge}
+                        </span>
+                        <p className="leading-5">{meta.summary}</p>
+                      </div>
+                      <time className="text-[11px] text-slate-400">
+                        {new Date(a.createdAt).toLocaleString("es-CO", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
+                      </time>
+                    </div>
+                  </li>
+                );
+              }
+
+              const c = entry.item;
+              return (
+                <li
+                  key={`com-${c.id}`}
+                  className={`relative rounded-xl border p-4 ${
+                    c.isInternal
+                      ? "border-amber-200 bg-amber-50/80 dark:border-amber-900/50 dark:bg-amber-950/30"
+                      : "border-stone-200/80 bg-white/85 dark:border-slate-800 dark:bg-slate-900/80"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -left-[22px] top-5 h-2.5 w-2.5 rounded-full border-2 border-white dark:border-slate-950 ${
+                      c.isInternal ? "bg-amber-500" : "bg-slate-700 dark:bg-slate-300"
+                    }`}
+                  />
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {c.authorName}
                       </span>
-                    )}
+                      {c.isInternal ? (
+                        <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                          Nota interna técnica
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-stone-200/70 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Comentario
+                        </span>
+                      )}
+                    </div>
+                    <time className="text-slate-400">
+                      {new Date(c.createdAt).toLocaleString("es-CO", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                    </time>
                   </div>
-                  <span className="text-slate-400">
-                    {new Date(c.createdAt).toLocaleString("es-CO", {
-                      dateStyle: "short",
-                      timeStyle: "short",
-                    })}
-                  </span>
-                </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">
-                  {c.body}
-                </p>
-              </li>
-            ))}
-          </ul>
+                  <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700 dark:text-slate-200">
+                    {c.body}
+                  </p>
+                </li>
+              );
+            })}
+          </ol>
         )}
 
         {canComment && (

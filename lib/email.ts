@@ -1,4 +1,5 @@
 import "server-only";
+import { metric } from "@vercel/functions";
 import { Resend } from "resend";
 
 let _resend: Resend | null = null;
@@ -57,7 +58,7 @@ export async function sendAuthEmail({
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px; color: #18181b; background-color: #ffffff;">
       <p style="font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #71717a; margin: 0 0 12px;">
-        Proyecto1
+        MesaOps · Proyecto1
       </p>
       <h1 style="font-size: 22px; font-weight: 600; margin: 0 0 12px; color: #09090b;">
         ${safeHeading}
@@ -81,14 +82,33 @@ export async function sendAuthEmail({
     </div>
   `;
 
-  const { error } = await resend.emails.send({
-    from,
-    to,
-    subject,
-    html,
-  });
+  const start = performance.now();
+  try {
+    const { error } = await resend.emails.send({
+      from,
+      to,
+      subject,
+      html,
+    });
 
-  if (error) {
-    throw new Error(`Error al enviar correo con Resend: ${error.message}`);
+    metric("email.duration_ms", Math.round(performance.now() - start));
+
+    if (error) {
+      metric("email.sent", 1, { outcome: "error" });
+      throw new Error(`Error al enviar correo con Resend: ${error.message}`);
+    }
+
+    metric("email.sent", 1, { outcome: "success" });
+  } catch (err) {
+    if (
+      !(
+        err instanceof Error &&
+        err.message.startsWith("Error al enviar correo con Resend:")
+      )
+    ) {
+      metric("email.duration_ms", Math.round(performance.now() - start));
+      metric("email.sent", 1, { outcome: "error" });
+    }
+    throw err;
   }
 }

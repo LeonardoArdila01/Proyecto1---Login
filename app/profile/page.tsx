@@ -1,7 +1,13 @@
 import { Suspense } from "react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import {
+  ActiveSessionsCard,
+  type ActiveSessionItem,
+} from "@/components/active-sessions-card";
 import { AppNav } from "@/components/app-nav";
 import { ProfileForms } from "@/components/profile-forms";
+import { auth } from "@/lib/auth";
 import { getActiveOrgContext } from "@/lib/session";
 
 async function ProfileContent() {
@@ -12,6 +18,25 @@ async function ProfileContent() {
 
   const { session, activeOrganization, currentMemberRole } = ctx;
   const userRole = session.user.role ?? "user";
+
+  const rawSessions = await auth.api.listSessions({
+    headers: await headers(),
+  });
+
+  // Filtramos cualquier token secreto en el servidor antes de pasar props al Client Component
+  const activeSessions: ActiveSessionItem[] = rawSessions
+    .map((s) => ({
+      id: s.id,
+      isCurrent: s.id === session.session.id,
+      ipAddress: s.ipAddress ?? null,
+      userAgent: s.userAgent ?? null,
+      createdAt: new Date(s.createdAt).toISOString(),
+      expiresAt: new Date(s.expiresAt).toISOString(),
+    }))
+    .sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
 
   return (
     <>
@@ -28,7 +53,8 @@ async function ProfileContent() {
           Mi Perfil y Seguridad
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Gestiona tu nombre y contraseña directamente en PostgreSQL.
+          Gestiona tus datos personales, contraseña y dispositivos con sesión
+          activa en PostgreSQL.
         </p>
       </div>
 
@@ -36,6 +62,8 @@ async function ProfileContent() {
         initialName={session.user.name}
         email={session.user.email}
       />
+
+      <ActiveSessionsCard sessions={activeSessions} />
 
       <div className="surface-subtle mt-6 rounded-xl p-4 text-xs text-slate-600 dark:text-slate-400">
         <p>

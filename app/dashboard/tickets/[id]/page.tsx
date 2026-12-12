@@ -5,8 +5,16 @@ import { AppNav } from "@/components/app-nav";
 import { TicketDetailPanel } from "@/components/ticket-detail-panel";
 import { hasTicketPermission } from "@/lib/permissions";
 import { getActiveOrgContext } from "@/lib/session";
-import type { TicketCommentItem, TicketItem } from "@/lib/ticket-types";
-import { getTicketById, listCommentsByTicket } from "@/lib/tickets";
+import type {
+  TicketActivityItem,
+  TicketCommentItem,
+  TicketItem,
+} from "@/lib/ticket-types";
+import {
+  getTicketById,
+  listActivitiesByTicket,
+  listCommentsByTicket,
+} from "@/lib/tickets";
 
 async function TicketDetailLoader({
   params,
@@ -64,7 +72,10 @@ async function TicketDetailLoader({
     );
   }
 
-  const dbComments = await listCommentsByTicket(dbTicket.id, canSeeInternal);
+  const [dbComments, dbActivities] = await Promise.all([
+    listCommentsByTicket(dbTicket.id, canSeeInternal),
+    listActivitiesByTicket(dbTicket.id),
+  ]);
 
   const ticket: TicketItem = {
     id: dbTicket.id,
@@ -96,6 +107,17 @@ async function TicketDetailLoader({
     createdAt: new Date(c.createdAt).toISOString(),
   }));
 
+  const activities: TicketActivityItem[] = dbActivities.map((a) => ({
+    id: a.id,
+    ticketId: a.ticketId,
+    actorId: a.actorId,
+    actorName: a.actorName,
+    action: a.action,
+    fromValue: a.fromValue,
+    toValue: a.toValue,
+    createdAt: new Date(a.createdAt).toISOString(),
+  }));
+
   return (
     <>
       <AppNav
@@ -108,6 +130,7 @@ async function TicketDetailLoader({
       <TicketDetailPanel
         ticket={ticket}
         comments={comments}
+        activities={activities}
         members={activeOrganization.members}
         currentUserId={session.user.id}
         memberRole={currentMemberRole}

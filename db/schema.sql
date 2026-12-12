@@ -52,3 +52,17 @@ CREATE TABLE IF NOT EXISTS "ticket_comment" (
 );
 
 CREATE INDEX IF NOT EXISTS "ticket_comment_ticket_idx" ON "ticket_comment" ("ticketId", "createdAt");
+
+-- Historial automático de auditoría de cambios en cada Ticket
+CREATE TABLE IF NOT EXISTS "ticket_activity" (
+  "id" text NOT NULL PRIMARY KEY,
+  "ticketId" text NOT NULL REFERENCES "ticket" ("id") ON DELETE CASCADE,
+  "actorId" text REFERENCES "user" ("id") ON DELETE SET NULL,
+  "action" text NOT NULL,
+  "fromValue" text,
+  "toValue" text,
+  "createdAt" timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS "ticket_activity_ticket_idx" ON "ticket_activity" ("ticketId", "createdAt");
+CREATE INDEX IF NOT EXISTS "ticket_activity_actor_idx" ON "ticket_activity" ("actorId");

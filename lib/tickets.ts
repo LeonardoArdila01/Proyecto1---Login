@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { pool } from "./db";
 import type {
+  TicketActivityAction,
   TicketCategory,
   TicketFilters,
   TicketPriority,
@@ -36,6 +37,17 @@ export type TicketCommentRecord = {
   authorName: string;
   body: string;
   isInternal: boolean;
+  createdAt: Date;
+};
+
+export type TicketActivityRecord = {
+  id: string;
+  ticketId: string;
+  actorId: string | null;
+  actorName: string;
+  action: TicketActivityAction;
+  fromValue: string | null;
+  toValue: string | null;
   createdAt: Date;
 };
 
@@ -218,7 +230,8 @@ export async function getTicketById(
 }
 
 /**
- * Crea un ticket con código secuencial legible (TK-001, TK-002...) por organización.
+ * Crea un ticket con código secuencial legible (TK-001, TK-002...) por organización
+ * y registra el historial inicial en ticket_activity dentro de una transacción SQL.
  */
 export async function createTicket(input: {
   organizationId: string;
@@ -229,23 +242,29 @@ export async function createTicket(input: {
   priority: TicketPriority;
   requesterName: string | null;
   assignedToId: string | null;
+  assigneeName?: string | null;
   dueDate: string | null;
 }): Promise<TicketRecord> {
   const id = randomUUID();
 
   // Reintenta hasta 3 veces si dos peticiones concurrentes generan el mismo código secuencial
   for (let attempt = 0; attempt < 3; attempt++) {
-    const seqRes = await pool.query<{ nextNum: number }>(
-      `SELECT COALESCE(MAX(NULLIF(REGEXP_REPLACE("code", '^TK-', ''), '')::int), 0) + 1 AS "nextNum"
-       FROM "ticket"
-       WHERE "organizationId" = $1`,
-      [input.organizationId],
-    );
-    const nextNum = seqRes.rows[0]?.nextNum ?? 1;
-    const code = `TK-${String(nextNum).padStart(3, "0")}`;
+    const client = await pool.connect();
+    let inserted = false;
 
     try {
-      await pool.query(
+      await client.query("BEGIN");
+
+      const seqRes = await client.query<{ nextNum: number }>(
+        `SELECT COALESCE(MAX(NULLIF(REGEXP_REPLACE("code", '^TK-', ''), '')::int), 0) + 1 AS "nextNum"
+         FROM "ticket"
+         WHERE "organizationId" = $1`,
+        [input.organizationId],
+      );
+      const nextNum = seqRes.rows[0]?.nextNum ?? 1;
+      const code = `TK-${String(nextNum).padStart(3, "0")}`;
+
+      await client.query(
         `INSERT INTO "ticket" (
            "id", "organizationId", "code", "title", "description",
            "category", "priority", "status", "requesterName",
@@ -267,6 +286,42 @@ export async function createTicket(input: {
         ],
       );
 
+      await client.query(
+        `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+         VALUES ($1, $2, $3, 'created', NULL, $4)`,
+        [randomUUID(), id, input.createdById, code],
+      );
+
+      if (input.assignedToId) {
+        let resolvedAssignee = input.assigneeName ?? null;
+        if (!resolvedAssignee) {
+          const userRes = await client.query<{ name: string }>(
+            `SELECT "name" FROM "user" WHERE "id" = $1 LIMIT 1`,
+            [input.assignedToId],
+          );
+          resolvedAssignee = userRes.rows[0]?.name ?? input.assignedToId;
+        }
+        await client.query(
+          `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+           VALUES ($1, $2, $3, 'assigned', NULL, $4)`,
+          [randomUUID(), id, input.createdById, resolvedAssignee],
+        );
+      }
+
+      await client.query("COMMIT");
+      inserted = true;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      const pgErr = err as { code?: string };
+      if (pgErr.code === "23505" && attempt < 2) {
+        continue;
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (inserted) {
       const created = await getTicketById(
         input.organizationId,
         id,
@@ -275,12 +330,6 @@ export async function createTicket(input: {
       );
       if (created) return created;
       break;
-    } catch (err) {
-      const pgErr = err as { code?: string };
-      if (pgErr.code === "23505" && attempt < 2) {
-        continue;
-      }
-      throw err;
     }
   }
 
@@ -291,48 +340,181 @@ export async function updateTicketStatus(
   organizationId: string,
   ticketId: string,
   status: TicketStatus,
+  actorId: string,
 ): Promise<boolean> {
-  const { rowCount } = await pool.query(
-    `UPDATE "ticket"
-     SET "status" = $3, "updatedAt" = CURRENT_TIMESTAMP
-     WHERE "id" = $1 AND "organizationId" = $2`,
-    [ticketId, organizationId, status],
-  );
-  return (rowCount ?? 0) > 0;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const cur = await client.query<{ status: TicketStatus }>(
+      `SELECT "status"
+       FROM "ticket"
+       WHERE "id" = $1 AND "organizationId" = $2
+       FOR UPDATE`,
+      [ticketId, organizationId],
+    );
+
+    if ((cur.rowCount ?? 0) === 0) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+
+    const oldStatus = cur.rows[0].status;
+    if (oldStatus !== status) {
+      await client.query(
+        `UPDATE "ticket"
+         SET "status" = $3, "updatedAt" = CURRENT_TIMESTAMP
+         WHERE "id" = $1 AND "organizationId" = $2`,
+        [ticketId, organizationId, status],
+      );
+      await client.query(
+        `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+         VALUES ($1, $2, $3, 'status_changed', $4, $5)`,
+        [randomUUID(), ticketId, actorId, oldStatus, status],
+      );
+    }
+
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function updateTicketPriority(
   organizationId: string,
   ticketId: string,
   priority: TicketPriority,
+  actorId: string,
 ): Promise<boolean> {
-  const { rowCount } = await pool.query(
-    `UPDATE "ticket"
-     SET "priority" = $3, "updatedAt" = CURRENT_TIMESTAMP
-     WHERE "id" = $1 AND "organizationId" = $2`,
-    [ticketId, organizationId, priority],
-  );
-  return (rowCount ?? 0) > 0;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const cur = await client.query<{ priority: TicketPriority }>(
+      `SELECT "priority"
+       FROM "ticket"
+       WHERE "id" = $1 AND "organizationId" = $2
+       FOR UPDATE`,
+      [ticketId, organizationId],
+    );
+
+    if ((cur.rowCount ?? 0) === 0) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+
+    const oldPriority = cur.rows[0].priority;
+    if (oldPriority !== priority) {
+      await client.query(
+        `UPDATE "ticket"
+         SET "priority" = $3, "updatedAt" = CURRENT_TIMESTAMP
+         WHERE "id" = $1 AND "organizationId" = $2`,
+        [ticketId, organizationId, priority],
+      );
+      await client.query(
+        `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+         VALUES ($1, $2, $3, 'priority_changed', $4, $5)`,
+        [randomUUID(), ticketId, actorId, oldPriority, priority],
+      );
+    }
+
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function assignTicket(
   organizationId: string,
   ticketId: string,
   assignedToId: string | null,
+  actorId: string,
+  assigneeName?: string | null,
 ): Promise<boolean> {
-  const { rowCount } = await pool.query(
-    `UPDATE "ticket"
-     SET
-       "assignedToId" = $3,
-       "status" = CASE
-         WHEN $3 IS NOT NULL AND "status" = 'open' THEN 'in_progress'
-         ELSE "status"
-       END,
-       "updatedAt" = CURRENT_TIMESTAMP
-     WHERE "id" = $1 AND "organizationId" = $2`,
-    [ticketId, organizationId, assignedToId],
-  );
-  return (rowCount ?? 0) > 0;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const cur = await client.query<{
+      assignedToId: string | null;
+      status: TicketStatus;
+      oldAssigneeName: string | null;
+    }>(
+      `SELECT
+         t."assignedToId",
+         t."status",
+         u."name" AS "oldAssigneeName"
+       FROM "ticket" t
+       LEFT JOIN "user" u ON u."id" = t."assignedToId"
+       WHERE t."id" = $1 AND t."organizationId" = $2
+       FOR UPDATE OF t`,
+      [ticketId, organizationId],
+    );
+
+    if ((cur.rowCount ?? 0) === 0) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+
+    const { assignedToId: oldAssignedToId, status: oldStatus, oldAssigneeName } =
+      cur.rows[0];
+
+    if (oldAssignedToId !== assignedToId) {
+      let newAssigneeName: string | null = null;
+      if (assignedToId) {
+        newAssigneeName = assigneeName ?? null;
+        if (!newAssigneeName) {
+          const uRes = await client.query<{ name: string }>(
+            `SELECT "name" FROM "user" WHERE "id" = $1 LIMIT 1`,
+            [assignedToId],
+          );
+          newAssigneeName = uRes.rows[0]?.name ?? assignedToId;
+        }
+      }
+
+      const nextStatus: TicketStatus =
+        assignedToId !== null && oldStatus === "open"
+          ? "in_progress"
+          : oldStatus;
+
+      await client.query(
+        `UPDATE "ticket"
+         SET
+           "assignedToId" = $3,
+           "status" = $4,
+           "updatedAt" = CURRENT_TIMESTAMP
+         WHERE "id" = $1 AND "organizationId" = $2`,
+        [ticketId, organizationId, assignedToId, nextStatus],
+      );
+
+      await client.query(
+        `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+         VALUES ($1, $2, $3, 'assigned', $4, $5)`,
+        [randomUUID(), ticketId, actorId, oldAssigneeName, newAssigneeName],
+      );
+
+      if (nextStatus !== oldStatus) {
+        await client.query(
+          `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+           VALUES ($1, $2, $3, 'status_changed', $4, $5)`,
+          [randomUUID(), ticketId, actorId, oldStatus, nextStatus],
+        );
+      }
+    }
+
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function deleteTicket(
@@ -364,6 +546,28 @@ export async function listCommentsByTicket(
      INNER JOIN "user" u ON u."id" = c."authorId"
      WHERE c."ticketId" = $1 ${includeInternal ? "" : `AND c."isInternal" = false`}
      ORDER BY c."createdAt" ASC`,
+    [ticketId],
+  );
+  return rows;
+}
+
+export async function listActivitiesByTicket(
+  ticketId: string,
+): Promise<TicketActivityRecord[]> {
+  const { rows } = await pool.query<TicketActivityRecord>(
+    `SELECT
+       a."id",
+       a."ticketId",
+       a."actorId",
+       COALESCE(u."name", 'Sistema') AS "actorName",
+       a."action",
+       a."fromValue",
+       a."toValue",
+       a."createdAt"
+     FROM "ticket_activity" a
+     LEFT JOIN "user" u ON u."id" = a."actorId"
+     WHERE a."ticketId" = $1
+     ORDER BY a."createdAt" ASC`,
     [ticketId],
   );
   return rows;
