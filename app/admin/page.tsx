@@ -5,14 +5,15 @@ import { redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { AdminUsersTable, type AdminUserRow } from "@/components/admin-users-table";
 import { auth } from "@/lib/auth";
-import { getServerSession } from "@/lib/session";
+import { getActiveOrgContext } from "@/lib/session";
 
 async function AdminContent() {
-  const session = await getServerSession();
-  if (!session) {
+  const ctx = await getActiveOrgContext();
+  if (!ctx) {
     redirect("/sign-in");
   }
 
+  const { session, activeOrganization, currentMemberRole } = ctx;
   const userRole = session.user.role ?? "user";
 
   if (userRole !== "admin") {
@@ -22,6 +23,8 @@ async function AdminContent() {
           active="admin"
           userName={session.user.name}
           userRole={userRole}
+          activeOrgName={activeOrganization?.name}
+          activeOrgRole={currentMemberRole}
         />
 
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 dark:border-amber-900/50 dark:bg-amber-950/30">
@@ -66,6 +69,8 @@ async function AdminContent() {
         active="admin"
         userName={session.user.name}
         userRole={userRole}
+        activeOrgName={activeOrganization?.name}
+        activeOrgRole={currentMemberRole}
       />
 
       <div className="mb-6">
@@ -85,8 +90,8 @@ async function AdminContent() {
 
 export default function AdminPage() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-zinc-950">
-      <div className="w-full max-w-5xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
+      <div className="surface-card w-full max-w-5xl rounded-2xl p-8">
         <Suspense
           fallback={
             <div className="py-8 text-center text-sm text-zinc-500">

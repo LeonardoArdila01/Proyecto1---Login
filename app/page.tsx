@@ -8,19 +8,27 @@ async function AuthActions() {
   if (session) {
     return (
       <div className="space-y-4">
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
           Sesión activa como{" "}
-          <span className="font-medium text-zinc-900 dark:text-zinc-100">
+          <span className="font-semibold text-slate-900 dark:text-slate-100">
             {session.user.name}
           </span>{" "}
           ({session.user.email})
         </p>
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center justify-center rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
-        >
-          Ir al Dashboard →
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link
+            href="/dashboard"
+            className="btn-primary inline-flex items-center justify-center rounded-xl px-5 py-2.5 text-sm font-medium transition"
+          >
+            Ir a Mesa de Tickets →
+          </Link>
+          <Link
+            href="/organization"
+            className="inline-flex items-center justify-center rounded-xl border border-stone-300 bg-white/80 px-5 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          >
+            Empresa &amp; Equipo
+          </Link>
+        </div>
       </div>
     );
   }
@@ -29,13 +37,13 @@ async function AuthActions() {
     <div className="flex flex-col gap-3 sm:flex-row">
       <Link
         href="/sign-in"
-        className="inline-flex items-center justify-center rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+        className="btn-primary inline-flex items-center justify-center rounded-xl px-5 py-2.5 text-sm font-medium transition"
       >
         Iniciar sesión
       </Link>
       <Link
         href="/sign-up"
-        className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-5 py-2.5 text-sm font-medium text-zinc-900 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+        className="inline-flex items-center justify-center rounded-xl border border-stone-300 bg-white/80 px-5 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
       >
         Crear cuenta
       </Link>
@@ -45,28 +53,26 @@ async function AuthActions() {
 
 export default function Home() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-zinc-950">
-      <div className="w-full max-w-xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-        <span className="inline-flex items-center rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-          Next.js 16 + Better Auth + Neon Postgres
+    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
+      <div className="surface-card w-full max-w-xl rounded-2xl p-8">
+        <span className="inline-flex items-center rounded-full border border-violet-200 bg-violet-100/80 px-3 py-1 text-xs font-medium text-violet-800 dark:border-violet-800/60 dark:bg-violet-950/60 dark:text-violet-300">
+          MesaOps · Soporte Técnico &amp; Operaciones
         </span>
 
-        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-          Proyecto1: Sistema de Autenticación
+        <h1 className="mt-4 text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+          Gestión de Tickets, Órdenes y Equipos
         </h1>
 
-        <p className="mt-2 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-          Demo paso a paso con registro, inicio de sesión, cookies firmadas{" "}
-          <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs dark:bg-zinc-800">
-            HttpOnly
-          </code>{" "}
-          y rutas protegidas en el servidor.
+        <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
+          Plataforma multi-empresa con verificación de correo, roles de
+          operación (Jefe, Coordinador, Técnico y Supervisor), prioridades y
+          bitácora en PostgreSQL.
         </p>
 
-        <div className="mt-6 border-t border-zinc-200 pt-6 dark:border-zinc-800">
+        <div className="mt-6 border-t border-stone-200/80 pt-6 dark:border-slate-800">
           <Suspense
             fallback={
-              <div className="text-sm text-zinc-500">Comprobando sesión...</div>
+              <div className="text-sm text-slate-500">Comprobando sesión...</div>
             }
           >
             <AuthActions />

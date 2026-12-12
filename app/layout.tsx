@@ -13,8 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Proyecto1 — Auth con Next.js & Better Auth",
-  description: "Sistema de registro, login y sesiones con Next.js, Better Auth y PostgreSQL",
+  title: "MesaOps — Soporte Técnico y Operaciones",
+  description:
+    "Plataforma multi-empresa de tickets, órdenes de trabajo y control por roles con Next.js, Better Auth y PostgreSQL",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

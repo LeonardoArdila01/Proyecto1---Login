@@ -3,8 +3,8 @@ import { ForgotPasswordForm } from "@/components/forgot-password-form";
 
 export default function ForgotPasswordPage() {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 py-12 dark:bg-zinc-950">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
+      <div className="surface-card w-full max-w-md rounded-2xl p-8">
         <div className="mb-6">
           <Link
             href="/sign-in"
