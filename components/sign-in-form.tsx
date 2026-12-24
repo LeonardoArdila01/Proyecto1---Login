@@ -3,10 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useAuthSeason } from "@/components/auth-season-shell";
 import { authClient } from "@/lib/auth-client";
 
 export function SignInForm() {
   const router = useRouter();
+  const { setMood, setLookProgress, triggerCelebration, triggerShake } =
+    useAuthSeason();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +33,7 @@ export function SignInForm() {
       });
 
       if (signInError) {
+        triggerShake();
         if (
           signInError.code === "EMAIL_NOT_VERIFIED" ||
           signInError.status === 403
@@ -44,9 +48,12 @@ export function SignInForm() {
         return;
       }
 
+      triggerCelebration();
+      await new Promise((r) => setTimeout(r, 550));
       router.push("/dashboard");
       router.refresh();
     } catch {
+      triggerShake();
       setError("Ocurrió un error inesperado al conectar con el servidor.");
     } finally {
       setLoading(false);
@@ -114,7 +121,17 @@ export function SignInForm() {
           required
           autoComplete="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onFocus={() => {
+            setMood("watching");
+            setLookProgress(Math.min(1, email.length / 28));
+          }}
+          onBlur={() => setMood("idle")}
+          onChange={(e) => {
+            const val = e.target.value;
+            setEmail(val);
+            setMood("watching");
+            setLookProgress(Math.min(1, val.length / 28));
+          }}
           placeholder="tu@correo.com"
           className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-100 dark:focus:ring-zinc-100/10"
         />
@@ -139,6 +156,8 @@ export function SignInForm() {
           required
           autoComplete="current-password"
           value={password}
+          onFocus={() => setMood("hiding")}
+          onBlur={() => setMood("idle")}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="••••••••"
           className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900/10 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-100 dark:focus:ring-zinc-100/10"
@@ -148,7 +167,7 @@ export function SignInForm() {
       <button
         type="submit"
         disabled={loading}
-        className="w-full cursor-pointer rounded-lg bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+        className="btn-seasonal w-full cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
       >
         {loading ? "Iniciando sesión..." : "Iniciar sesión"}
       </button>

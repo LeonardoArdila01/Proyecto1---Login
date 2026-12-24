@@ -79,3 +79,53 @@ body {
 .btn-primary:hover:not(:disabled) {
   filter: brightness(1.06);
 }
+
+.btn-seasonal {
+  background-image: linear-gradient(
+    135deg,
+    var(--season-from, #6d28d9) 0%,
+    var(--season-to, #0d9488) 100%
+  );
+  color: #ffffff;
+  box-shadow: 0 8px 20px -6px var(--season-soft, rgba(109, 40, 217, 0.45));
+  transition: filter 150ms ease, transform 150ms ease, box-shadow 300ms ease;
+}
+
+.btn-seasonal:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.btn-seasonal:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@keyframes auth-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-7px);
+  }
+  36% {
+    transform: translateX(6px);
+  }
+  54% {
+    transform: translateX(-5px);
+  }
+  72% {
+    transform: translateX(4px);
+  }
+  90% {
+    transform: translateX(-2px);
+  }
+}
+
+.animate-auth-shake {
+  animation: auth-shake 0.44s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-auth-shake {
+    animation: none;
+  }
+}

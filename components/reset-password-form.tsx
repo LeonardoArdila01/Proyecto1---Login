@@ -3,9 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useAuthSeason } from "@/components/auth-season-shell";
 import { authClient } from "@/lib/auth-client";
 
 export function ResetPasswordForm() {
+  const { setMood, triggerCelebration, triggerShake } = useAuthSeason();
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
   const tokenError = searchParams.get("error");
@@ -41,10 +43,12 @@ export function ResetPasswordForm() {
     setError(null);
 
     if (newPassword.length < 8) {
+      triggerShake();
       setError("La contraseña debe tener al menos 8 caracteres.");
       return;
     }
     if (newPassword !== confirmPassword) {
+      triggerShake();
       setError("Las contraseñas no coinciden.");
       return;
     }
@@ -57,6 +61,7 @@ export function ResetPasswordForm() {
       });
 
       if (resetError) {
+        triggerShake();
         setError(
           resetError.message ??
             "No se pudo restablecer la contraseña. El enlace pudo expirar.",
@@ -64,8 +69,10 @@ export function ResetPasswordForm() {
         return;
       }
 
+      triggerCelebration();
       setDone(true);
     } catch {
+      triggerShake();
       setError("Ocurrió un error inesperado al conectar con el servidor.");
     } finally {
       setLoading(false);
@@ -113,6 +120,8 @@ export function ResetPasswordForm() {
           minLength={8}
           autoComplete="new-password"
           value={newPassword}
+          onFocus={() => setMood("hiding")}
+          onBlur={() => setMood("idle")}
           onChange={(e) => setNewPassword(e.target.value)}
           placeholder="Mínimo 8 caracteres"
           className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-100"
@@ -130,6 +139,8 @@ export function ResetPasswordForm() {
           minLength={8}
           autoComplete="new-password"
           value={confirmPassword}
+          onFocus={() => setMood("hiding")}
+          onBlur={() => setMood("idle")}
           onChange={(e) => setConfirmPassword(e.target.value)}
           className="w-full rounded-lg border border-zinc-300 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:focus:border-zinc-100"
         />
@@ -138,7 +149,7 @@ export function ResetPasswordForm() {
       <button
         type="submit"
         disabled={loading}
-        className="w-full cursor-pointer rounded-lg bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-800 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+        className="btn-seasonal w-full cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium disabled:opacity-60"
       >
         {loading ? "Guardando..." : "Guardar nueva contraseña"}
       </button>
