@@ -263,12 +263,12 @@ export function TicketDetailPanel({
       )}
 
       <div className="surface-subtle space-y-4 rounded-xl p-5">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-50">
+        <div className="min-w-0">
+          <h1 className="wrap-anywhere text-xl font-semibold text-slate-900 dark:text-slate-50">
             {ticket.title}
           </h1>
           {ticket.description && (
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600 dark:text-slate-300">
+            <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-sm leading-6 text-slate-600 dark:text-slate-300">
               {ticket.description}
             </p>
           )}
