@@ -92,7 +92,7 @@ function buildVisibilityClause(
   params.push(userId);
   const idx = params.length;
   if (visibilityMode === "technician") {
-    return `(t."assignedToId" = $${idx} OR (t."assignedToId" IS NULL AND t."status" <> 'triage') OR t."createdById" = $${idx})`;
+    return `(t."assignedToId" = $${idx} OR (t."assignedToId" IS NULL AND t."status" <> 'triage'))`;
   }
   return `t."createdById" = $${idx}`;
 }
