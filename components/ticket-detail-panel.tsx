@@ -480,7 +480,9 @@ export function TicketDetailPanel({
                 }}
                 className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               >
-                {TICKET_STATUSES.map((s) => (
+                {TICKET_STATUSES.filter(
+                  (s) => s !== "triage" || canEdit || ticket.status === "triage",
+                ).map((s) => (
                   <option key={s} value={s}>
                     {STATUS_LABELS[s]}
                   </option>

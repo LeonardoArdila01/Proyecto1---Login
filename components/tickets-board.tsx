@@ -101,6 +101,7 @@ export function TicketsBoard({
   }, [state]);
 
   const canCreate = hasTicketPermission(memberRole, "create");
+  const canEdit = hasTicketPermission(memberRole, "edit");
   const canAssign = hasTicketPermission(memberRole, "assign");
   const canUpdateStatus = hasTicketPermission(memberRole, "update_status");
   const canDelete = hasTicketPermission(memberRole, "delete");
@@ -555,7 +556,9 @@ export function TicketsBoard({
                         }}
                         className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
                       >
-                        {TICKET_STATUSES.map((s) => (
+                        {TICKET_STATUSES.filter(
+                          (s) => s !== "triage" || canEdit || t.status === "triage",
+                        ).map((s) => (
                           <option key={s} value={s}>
                             {STATUS_LABELS[s]}
                           </option>

@@ -186,6 +186,12 @@ export async function updateTicketStatusAction(
   }
 
   const parsedStatus = parseTicketStatus(nextStatus);
+  if (parsedStatus === "triage" && !hasTicketPermission(role, "edit")) {
+    return {
+      error:
+        "Solo Jefes de Operaciones o Coordinadores pueden mover un ticket a revisión (Triaje).",
+    };
+  }
   await updateTicketStatus(org.id, ticketId, parsedStatus, user.id);
   metric("tickets.status_changed", 1, { status: parsedStatus });
 
