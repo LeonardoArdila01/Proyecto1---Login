@@ -4,13 +4,14 @@ import { metric } from "@vercel/functions";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { sendAuthEmail } from "@/lib/email";
-import { hasTicketPermission } from "@/lib/permissions";
+import { getTicketVisibilityMode, hasTicketPermission } from "@/lib/permissions";
 import { getActiveOrgContext } from "@/lib/session";
 import {
   parseTicketCategory,
   parseTicketPriority,
   parseTicketStatus,
   PRIORITY_LABELS,
+  type TicketCategory,
   type TicketPriority,
   type TicketStatus,
 } from "@/lib/ticket-types";
@@ -20,6 +21,7 @@ import {
   createTicket,
   deleteTicket,
   getTicketById,
+  updateTicketDetails,
   updateTicketPriority,
   updateTicketStatus,
 } from "@/lib/tickets";
@@ -122,6 +124,10 @@ export async function createTicketAction(
       ? (org.members.find((m) => m.userId === requestedAssignee) ?? null)
       : null;
 
+  const visibilityMode = getTicketVisibilityMode(role);
+  const initialStatus: TicketStatus =
+    visibilityMode === "own" ? "triage" : "open";
+
   const created = await createTicket({
     organizationId: org.id,
     createdById: user.id,
@@ -129,6 +135,7 @@ export async function createTicketAction(
     description: description || null,
     category,
     priority,
+    initialStatus,
     requesterName: requesterName || null,
     assignedToId: assignedMember?.userId ?? null,
     assigneeName: assignedMember?.name ?? null,
@@ -151,7 +158,12 @@ export async function createTicketAction(
   }
 
   revalidateTicketRoutes(created.id);
-  return { success: `Ticket ${created.code} creado.` };
+  return {
+    success:
+      initialStatus === "triage"
+        ? `Solicitud ${created.code} enviada a revisión (Triaje) del Coordinador.`
+        : `Ticket ${created.code} creado.`,
+  };
 }
 
 export async function updateTicketStatusAction(
@@ -163,8 +175,12 @@ export async function updateTicketStatusAction(
     return { error: "Tu rol no tiene permiso para cambiar el estado de tickets." };
   }
 
-  const canReadAll = hasTicketPermission(role, "read_all");
-  const ticket = await getTicketById(org.id, ticketId, user.id, canReadAll);
+  const ticket = await getTicketById(
+    org.id,
+    ticketId,
+    user.id,
+    getTicketVisibilityMode(role),
+  );
   if (!ticket) {
     return { error: "Ticket no encontrado o fuera de tu acceso." };
   }
@@ -202,14 +218,60 @@ export async function updateTicketPriorityAction(
   return {};
 }
 
+export async function updateTicketDetailsAction(
+  ticketId: string,
+  payload: {
+    title: string;
+    description: string;
+    category: TicketCategory;
+    priority: TicketPriority;
+    dueDate: string;
+  },
+): Promise<{ error?: string }> {
+  const { user, org, role } = await requireActiveOrg();
+  if (!hasTicketPermission(role, "edit")) {
+    return {
+      error: "Solo Jefes de Operaciones o Coordinadores pueden editar requerimientos.",
+    };
+  }
+
+  const title = payload.title.trim();
+  if (!title) {
+    return { error: "El asunto del ticket es obligatorio." };
+  }
+  if (title.length > 140) {
+    return { error: "El asunto no puede superar los 140 caracteres." };
+  }
+
+  const updated = await updateTicketDetails({
+    organizationId: org.id,
+    ticketId,
+    actorId: user.id,
+    title,
+    description: payload.description.trim() || null,
+    category: parseTicketCategory(payload.category),
+    priority: parseTicketPriority(payload.priority),
+    dueDate: normalizeDueDate(payload.dueDate),
+  });
+  if (!updated) return { error: "No se encontró el ticket." };
+
+  metric("tickets.edited", 1);
+  revalidateTicketRoutes(ticketId);
+  return {};
+}
+
 export async function assignTicketAction(
   ticketId: string,
   targetUserId: string | null,
 ): Promise<{ error?: string }> {
   const { user, org, role } = await requireActiveOrg();
   const canAssignAny = hasTicketPermission(role, "assign");
-  const canReadAll = hasTicketPermission(role, "read_all");
-  const ticket = await getTicketById(org.id, ticketId, user.id, canReadAll);
+  const ticket = await getTicketById(
+    org.id,
+    ticketId,
+    user.id,
+    getTicketVisibilityMode(role),
+  );
 
   if (!ticket) {
     return { error: "Ticket no encontrado." };
@@ -295,7 +357,9 @@ export async function addTicketCommentAction(
 
   const ticketId = String(formData.get("ticketId") ?? "").trim();
   const body = String(formData.get("body") ?? "").trim();
-  const isInternal = formData.get("isInternal") === "on";
+  const isInternal =
+    formData.get("isInternal") === "on" &&
+    hasTicketPermission(role, "internal_note");
 
   if (!ticketId || !body) {
     return { error: "Escribe una nota o comentario antes de enviar." };
@@ -304,8 +368,12 @@ export async function addTicketCommentAction(
     return { error: "El comentario no puede superar los 2000 caracteres." };
   }
 
-  const canReadAll = hasTicketPermission(role, "read_all");
-  const ticket = await getTicketById(org.id, ticketId, user.id, canReadAll);
+  const ticket = await getTicketById(
+    org.id,
+    ticketId,
+    user.id,
+    getTicketVisibilityMode(role),
+  );
   if (!ticket) {
     return { error: "Ticket no encontrado o sin acceso." };
   }

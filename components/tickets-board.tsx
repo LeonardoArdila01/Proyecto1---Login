@@ -17,6 +17,7 @@ import {
   type TicketActionState,
 } from "@/app/actions/tickets";
 import {
+  getTicketVisibilityMode,
   hasTicketPermission,
   ORG_ROLE_META,
   type OrgRoleKey,
@@ -57,11 +58,13 @@ const PRIORITY_BADGE: Record<TicketPriority, string> = {
 };
 
 const STATUS_BADGE: Record<TicketStatus, string> = {
+  triage:
+    "bg-amber-100 text-amber-900 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/60",
   open: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
   in_progress:
     "bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300",
   waiting:
-    "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+    "bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300",
   resolved:
     "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300",
   closed: "bg-stone-200 text-stone-700 dark:bg-slate-800 dark:text-slate-300",
@@ -101,6 +104,8 @@ export function TicketsBoard({
   const canAssign = hasTicketPermission(memberRole, "assign");
   const canUpdateStatus = hasTicketPermission(memberRole, "update_status");
   const canDelete = hasTicketPermission(memberRole, "delete");
+  const visibilityMode = getTicketVisibilityMode(memberRole);
+  const showTriageKpi = visibilityMode !== "technician";
   const roleMeta = ORG_ROLE_META[memberRole];
 
   function applyUrlFilters(next: Partial<Required<TicketFilters>>) {
@@ -156,7 +161,21 @@ export function TicketsBoard({
       </div>
 
       {/* KPIs de Operación */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div
+        className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${
+          showTriageKpi ? "lg:grid-cols-7" : "lg:grid-cols-6"
+        }`}
+      >
+        {showTriageKpi && (
+          <div className="surface-subtle rounded-xl p-3">
+            <p className="text-[11px] font-medium uppercase text-slate-500">
+              Por revisar
+            </p>
+            <p className="mt-1 text-xl font-semibold text-amber-700 dark:text-amber-400">
+              {stats.triage}
+            </p>
+          </div>
+        )}
         <div className="surface-subtle rounded-xl p-3">
           <p className="text-[11px] font-medium uppercase text-slate-500">
             Abiertos
@@ -232,6 +251,14 @@ export function TicketsBoard({
             >
               {state.error}
             </div>
+          )}
+
+          {visibilityMode === "own" && (
+            <p className="rounded-lg border border-amber-200/90 bg-amber-50/80 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+              Tu solicitud ingresará en estado <strong>Por revisar</strong> para
+              que el Coordinador la valide, complete detalles y la asigne al
+              equipo técnico.
+            </p>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -346,18 +373,20 @@ export function TicketsBoard({
           className="min-w-[210px] flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-violet-600 dark:border-slate-700 dark:bg-slate-950"
         />
 
-        <select
-          aria-label="Filtrar por alcance"
-          value={filters.scope}
-          onChange={(e) =>
-            applyUrlFilters({ scope: e.target.value as TicketScope })
-          }
-          className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-        >
-          <option value="all">Todos visibles</option>
-          <option value="mine">Asignados a mí</option>
-          <option value="unassigned">Sin asignar</option>
-        </select>
+        {visibilityMode !== "own" && (
+          <select
+            aria-label="Filtrar por alcance"
+            value={filters.scope}
+            onChange={(e) =>
+              applyUrlFilters({ scope: e.target.value as TicketScope })
+            }
+            className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+          >
+            <option value="all">Todos visibles</option>
+            <option value="mine">Asignados a mí</option>
+            <option value="unassigned">Sin asignar</option>
+          </select>
+        )}
 
         <select
           aria-label="Filtrar por estado"

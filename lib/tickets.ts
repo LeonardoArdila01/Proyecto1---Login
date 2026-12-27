@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { pool } from "./db";
+import type { TicketVisibilityMode } from "./permissions";
 import type {
   TicketActivityAction,
   TicketCategory,
@@ -85,12 +86,15 @@ const TICKET_JOINS = `
 function buildVisibilityClause(
   params: unknown[],
   userId: string,
-  canReadAll: boolean,
+  visibilityMode: TicketVisibilityMode,
 ): string | null {
-  if (canReadAll) return null;
+  if (visibilityMode === "all") return null;
   params.push(userId);
   const idx = params.length;
-  return `(t."assignedToId" = $${idx} OR t."assignedToId" IS NULL OR t."createdById" = $${idx})`;
+  if (visibilityMode === "technician") {
+    return `(t."assignedToId" = $${idx} OR (t."assignedToId" IS NULL AND t."status" <> 'triage') OR t."createdById" = $${idx})`;
+  }
+  return `t."createdById" = $${idx}`;
 }
 
 /**
@@ -99,13 +103,13 @@ function buildVisibilityClause(
 export async function listTicketsByOrg(
   organizationId: string,
   userId: string,
-  canReadAll: boolean,
+  visibilityMode: TicketVisibilityMode,
   filters: TicketFilters = {},
 ): Promise<TicketRecord[]> {
   const params: unknown[] = [organizationId];
   const conditions: string[] = [`t."organizationId" = $1`];
 
-  const visClause = buildVisibilityClause(params, userId, canReadAll);
+  const visClause = buildVisibilityClause(params, userId, visibilityMode);
   if (visClause) conditions.push(visClause);
 
   if (filters.status && filters.status !== "all") {
@@ -145,6 +149,7 @@ export async function listTicketsByOrg(
      WHERE ${conditions.join(" AND ")}
      ORDER BY
        CASE t."status"
+         WHEN 'triage' THEN 0
          WHEN 'open' THEN 1
          WHEN 'in_progress' THEN 2
          WHEN 'waiting' THEN 3
@@ -171,20 +176,21 @@ export async function listTicketsByOrg(
 export async function getTicketStatsByOrg(
   organizationId: string,
   userId: string,
-  canReadAll: boolean,
+  visibilityMode: TicketVisibilityMode,
 ): Promise<TicketStats> {
   const params: unknown[] = [organizationId];
   const conditions: string[] = [`t."organizationId" = $1`];
-  const visClause = buildVisibilityClause(params, userId, canReadAll);
+  const visClause = buildVisibilityClause(params, userId, visibilityMode);
   if (visClause) conditions.push(visClause);
 
   const { rows } = await pool.query<TicketStats>(
     `SELECT
        COUNT(*)::int AS "total",
+       COUNT(*) FILTER (WHERE t."status" = 'triage')::int AS "triage",
        COUNT(*) FILTER (WHERE t."status" = 'open')::int AS "open",
        COUNT(*) FILTER (WHERE t."status" = 'in_progress')::int AS "inProgress",
        COUNT(*) FILTER (WHERE t."status" = 'waiting')::int AS "waiting",
-       COUNT(*) FILTER (WHERE t."assignedToId" IS NULL AND t."status" NOT IN ('resolved', 'closed'))::int AS "unassigned",
+       COUNT(*) FILTER (WHERE t."assignedToId" IS NULL AND t."status" NOT IN ('triage', 'resolved', 'closed'))::int AS "unassigned",
        COUNT(*) FILTER (WHERE t."priority" = 'urgent' AND t."status" NOT IN ('resolved', 'closed'))::int AS "urgentOpen",
        COUNT(*) FILTER (WHERE t."dueDate" IS NOT NULL AND t."dueDate" < CURRENT_DATE AND t."status" NOT IN ('resolved', 'closed'))::int AS "overdue"
      FROM "ticket" t
@@ -195,6 +201,7 @@ export async function getTicketStatsByOrg(
   return (
     rows[0] ?? {
       total: 0,
+      triage: 0,
       open: 0,
       inProgress: 0,
       waiting: 0,
@@ -212,11 +219,11 @@ export async function getTicketById(
   organizationId: string,
   ticketId: string,
   userId: string,
-  canReadAll: boolean,
+  visibilityMode: TicketVisibilityMode,
 ): Promise<TicketRecord | null> {
   const params: unknown[] = [organizationId, ticketId];
   const conditions: string[] = [`t."organizationId" = $1`, `t."id" = $2`];
-  const visClause = buildVisibilityClause(params, userId, canReadAll);
+  const visClause = buildVisibilityClause(params, userId, visibilityMode);
   if (visClause) conditions.push(visClause);
 
   const { rows } = await pool.query<TicketRecord>(
@@ -240,12 +247,14 @@ export async function createTicket(input: {
   description: string | null;
   category: TicketCategory;
   priority: TicketPriority;
+  initialStatus?: TicketStatus;
   requesterName: string | null;
   assignedToId: string | null;
   assigneeName?: string | null;
   dueDate: string | null;
 }): Promise<TicketRecord> {
   const id = randomUUID();
+  const status: TicketStatus = input.initialStatus ?? "open";
 
   // Reintenta hasta 3 veces si dos peticiones concurrentes generan el mismo código secuencial
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -270,7 +279,7 @@ export async function createTicket(input: {
            "category", "priority", "status", "requesterName",
            "createdById", "assignedToId", "dueDate"
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9, $10, $11)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
         [
           id,
           input.organizationId,
@@ -279,6 +288,7 @@ export async function createTicket(input: {
           input.description,
           input.category,
           input.priority,
+          status,
           input.requesterName,
           input.createdById,
           input.assignedToId,
@@ -326,7 +336,7 @@ export async function createTicket(input: {
         input.organizationId,
         id,
         input.createdById,
-        true,
+        "all",
       );
       if (created) return created;
       break;
@@ -478,7 +488,7 @@ export async function assignTicket(
       }
 
       const nextStatus: TicketStatus =
-        assignedToId !== null && oldStatus === "open"
+        assignedToId !== null && (oldStatus === "open" || oldStatus === "triage")
           ? "in_progress"
           : oldStatus;
 
@@ -503,6 +513,110 @@ export async function assignTicket(
           `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
            VALUES ($1, $2, $3, 'status_changed', $4, $5)`,
           [randomUUID(), ticketId, actorId, oldStatus, nextStatus],
+        );
+      }
+    }
+
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function updateTicketDetails(input: {
+  organizationId: string;
+  ticketId: string;
+  actorId: string;
+  title: string;
+  description: string | null;
+  category: TicketCategory;
+  priority: TicketPriority;
+  dueDate: string | null;
+}): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const cur = await client.query<{
+      title: string;
+      description: string | null;
+      category: TicketCategory;
+      priority: TicketPriority;
+      dueDate: string | null;
+    }>(
+      `SELECT
+         "title",
+         "description",
+         "category",
+         "priority",
+         TO_CHAR("dueDate", 'YYYY-MM-DD') AS "dueDate"
+       FROM "ticket"
+       WHERE "id" = $1 AND "organizationId" = $2
+       FOR UPDATE`,
+      [input.ticketId, input.organizationId],
+    );
+
+    if ((cur.rowCount ?? 0) === 0) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+
+    const prev = cur.rows[0];
+    const changedFields: string[] = [];
+    if (prev.title !== input.title) changedFields.push("Asunto");
+    if ((prev.description ?? null) !== input.description) {
+      changedFields.push("Descripción");
+    }
+    if (prev.category !== input.category) changedFields.push("Categoría");
+    if ((prev.dueDate ?? null) !== input.dueDate) {
+      changedFields.push("Fecha límite");
+    }
+
+    const priorityChanged = prev.priority !== input.priority;
+    if (changedFields.length > 0 || priorityChanged) {
+      await client.query(
+        `UPDATE "ticket"
+         SET
+           "title" = $3,
+           "description" = $4,
+           "category" = $5,
+           "priority" = $6,
+           "dueDate" = $7,
+           "updatedAt" = CURRENT_TIMESTAMP
+         WHERE "id" = $1 AND "organizationId" = $2`,
+        [
+          input.ticketId,
+          input.organizationId,
+          input.title,
+          input.description,
+          input.category,
+          input.priority,
+          input.dueDate,
+        ],
+      );
+
+      if (changedFields.length > 0) {
+        await client.query(
+          `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+           VALUES ($1, $2, $3, 'edited', NULL, $4)`,
+          [randomUUID(), input.ticketId, input.actorId, changedFields.join(", ")],
+        );
+      }
+
+      if (priorityChanged) {
+        await client.query(
+          `INSERT INTO "ticket_activity" ("id", "ticketId", "actorId", "action", "fromValue", "toValue")
+           VALUES ($1, $2, $3, 'priority_changed', $4, $5)`,
+          [
+            randomUUID(),
+            input.ticketId,
+            input.actorId,
+            prev.priority,
+            input.priority,
+          ],
         );
       }
     }

@@ -530,7 +530,8 @@ export function OrganizationManager({
                 >
                   <option value="coordinator">Coordinador</option>
                   <option value="technician">Técnico</option>
-                  <option value="viewer">Supervisor / Lectura</option>
+                  <option value="viewer">Auditor / Lectura</option>
+                  <option value="requester">Cliente / Solicitante</option>
                   {currentMemberRole === "owner" && (
                     <option value="owner">Jefe de Operaciones</option>
                   )}

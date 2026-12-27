@@ -14,6 +14,7 @@ import {
   addTicketCommentAction,
   assignTicketAction,
   deleteTicketAction,
+  updateTicketDetailsAction,
   updateTicketPriorityAction,
   updateTicketStatusAction,
   type TicketActionState,
@@ -28,9 +29,11 @@ import {
   CATEGORY_LABELS,
   PRIORITY_LABELS,
   STATUS_LABELS,
+  TICKET_CATEGORIES,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   type TicketActivityItem,
+  type TicketCategory,
   type TicketCommentItem,
   type TicketItem,
   type TicketPriority,
@@ -82,6 +85,24 @@ function describeActivity(
               {activity.toValue ?? fallbackCode}
             </span>{" "}
             en la mesa de soporte.
+          </>
+        ),
+      };
+    case "edited":
+      return {
+        badge: "Edición",
+        badgeClass:
+          "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300",
+        summary: (
+          <>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {activity.actorName}
+            </span>{" "}
+            actualizó el requerimiento (
+            <span className="font-medium text-slate-800 dark:text-slate-200">
+              {activity.toValue ?? "detalles"}
+            </span>
+            ).
           </>
         ),
       };
@@ -192,6 +213,18 @@ export function TicketDetailPanel({
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(ticket.title);
+  const [editDescription, setEditDescription] = useState(
+    ticket.description ?? "",
+  );
+  const [editCategory, setEditCategory] = useState<TicketCategory>(
+    ticket.category,
+  );
+  const [editPriority, setEditPriority] = useState<TicketPriority>(
+    ticket.priority,
+  );
+  const [editDueDate, setEditDueDate] = useState(ticket.dueDate ?? "");
 
   useEffect(() => {
     if (commentState?.success) {
@@ -233,11 +266,16 @@ export function TicketDetailPanel({
     return timeline;
   }, [timeline, timelineFilter]);
 
+  const canEdit = hasTicketPermission(memberRole, "edit");
   const canAssign = hasTicketPermission(memberRole, "assign");
   const canUpdateStatus = hasTicketPermission(memberRole, "update_status");
   const canComment = hasTicketPermission(memberRole, "comment");
+  const canInternalNote = hasTicketPermission(memberRole, "internal_note");
   const canDelete = hasTicketPermission(memberRole, "delete");
-  const canClaim = memberRole === "technician" && ticket.assignedToId === null;
+  const canClaim =
+    memberRole === "technician" &&
+    ticket.assignedToId === null &&
+    ticket.status !== "triage";
 
   return (
     <div className="space-y-6">
@@ -263,16 +301,137 @@ export function TicketDetailPanel({
       )}
 
       <div className="surface-subtle space-y-4 rounded-xl p-5">
-        <div className="min-w-0">
-          <h1 className="wrap-anywhere text-xl font-semibold text-slate-900 dark:text-slate-50">
-            {ticket.title}
-          </h1>
-          {ticket.description && (
-            <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-sm leading-6 text-slate-600 dark:text-slate-300">
-              {ticket.description}
-            </p>
-          )}
-        </div>
+        {editing && canEdit ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setError(null);
+              startTransition(async () => {
+                const res = await updateTicketDetailsAction(ticket.id, {
+                  title: editTitle,
+                  description: editDescription,
+                  category: editCategory,
+                  priority: editPriority,
+                  dueDate: editDueDate,
+                });
+                if (res.error) {
+                  setError(res.error);
+                  return;
+                }
+                setEditing(false);
+              });
+            }}
+            className="space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                Editar requerimiento (Triaje / Revisión)
+              </p>
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="cursor-pointer text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                Cancelar
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              maxLength={140}
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium outline-none focus:border-violet-600 dark:border-slate-700 dark:bg-slate-900"
+            />
+            <textarea
+              rows={3}
+              maxLength={1500}
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              placeholder="Aclara el diagnóstico inicial, contexto o pasos para el técnico..."
+              className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-violet-600 dark:border-slate-700 dark:bg-slate-900"
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                Categoría:
+                <select
+                  value={editCategory}
+                  onChange={(e) =>
+                    setEditCategory(e.target.value as TicketCategory)
+                  }
+                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {TICKET_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {CATEGORY_LABELS[c]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                Prioridad:
+                <select
+                  value={editPriority}
+                  onChange={(e) =>
+                    setEditPriority(e.target.value as TicketPriority)
+                  }
+                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {TICKET_PRIORITIES.map((p) => (
+                    <option key={p} value={p}>
+                      {PRIORITY_LABELS[p]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                SLA / Límite:
+                <input
+                  type="date"
+                  value={editDueDate}
+                  onChange={(e) => setEditDueDate(e.target.value)}
+                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={isPending}
+                className="btn-primary ml-auto cursor-pointer rounded-xl px-4 py-1.5 text-xs font-medium disabled:opacity-60"
+              >
+                {isPending ? "Guardando..." : "Guardar cambios"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <h1 className="min-w-0 flex-1 wrap-anywhere text-xl font-semibold text-slate-900 dark:text-slate-50">
+                {ticket.title}
+              </h1>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditTitle(ticket.title);
+                    setEditDescription(ticket.description ?? "");
+                    setEditCategory(ticket.category);
+                    setEditPriority(ticket.priority);
+                    setEditDueDate(ticket.dueDate ?? "");
+                    setEditing(true);
+                  }}
+                  className="shrink-0 cursor-pointer rounded-lg border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-stone-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Editar requerimiento
+                </button>
+              )}
+            </div>
+            {ticket.description && (
+              <p className="mt-2 whitespace-pre-wrap wrap-anywhere text-sm leading-6 text-slate-600 dark:text-slate-300">
+                {ticket.description}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="grid gap-3 border-t border-stone-200/80 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800">
           <div>
@@ -396,6 +555,23 @@ export function TicketDetailPanel({
               </span>
             )}
           </label>
+
+          {canEdit && ticket.status === "triage" && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => {
+                setError(null);
+                startTransition(async () => {
+                  const res = await updateTicketStatusAction(ticket.id, "open");
+                  if (res.error) setError(res.error);
+                });
+              }}
+              className="cursor-pointer rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+            >
+              Aprobar a cola técnica (Abierto)
+            </button>
+          )}
 
           {canClaim && (
             <button
@@ -625,14 +801,20 @@ export function TicketDetailPanel({
             />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  name="isInternal"
-                  className="h-4 w-4 rounded accent-violet-600"
-                />
-                Marcar como nota interna (oculta para Supervisores / Lectura)
-              </label>
+              {canInternalNote ? (
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    name="isInternal"
+                    className="h-4 w-4 rounded accent-violet-600"
+                  />
+                  Marcar como nota interna (oculta para Auditor / Cliente)
+                </label>
+              ) : (
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  Tu mensaje será visible para el equipo de soporte asignado al caso.
+                </span>
+              )}
 
               <button
                 type="submit"

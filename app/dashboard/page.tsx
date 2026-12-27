@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { TicketsBoard } from "@/components/tickets-board";
-import { hasTicketPermission } from "@/lib/permissions";
+import { getTicketVisibilityMode } from "@/lib/permissions";
 import { getActiveOrgContext } from "@/lib/session";
 import {
   TICKET_CATEGORIES,
@@ -63,9 +63,9 @@ async function DashboardContent({
             Crea o únete a una empresa para abrir la Mesa de Tickets
           </h1>
           <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-300">
-            Cada empresa tiene sus propios tickets, métricas de SLA e
-            invitaciones con roles (Jefe de Operaciones, Coordinador, Técnico y
-            Supervisor).
+            Cada empresa tiene sus propios tickets, flujo de triaje, métricas de
+            SLA e invitaciones con roles (Jefe, Coordinador, Técnico, Auditor y
+            Cliente).
           </p>
           <div className="mt-6">
             <Link
@@ -95,10 +95,10 @@ async function DashboardContent({
     scope: resolveScope(rawParams.scope),
   };
 
-  const canReadAll = hasTicketPermission(currentMemberRole, "read_all");
+  const visibilityMode = getTicketVisibilityMode(currentMemberRole);
   const [dbTickets, stats] = await Promise.all([
-    listTicketsByOrg(activeOrganization.id, session.user.id, canReadAll, filters),
-    getTicketStatsByOrg(activeOrganization.id, session.user.id, canReadAll),
+    listTicketsByOrg(activeOrganization.id, session.user.id, visibilityMode, filters),
+    getTicketStatsByOrg(activeOrganization.id, session.user.id, visibilityMode),
   ]);
 
   const tickets: TicketItem[] = dbTickets.map((t) => ({

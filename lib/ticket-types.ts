@@ -16,6 +16,7 @@ export const TICKET_PRIORITIES = [
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number];
 
 export const TICKET_STATUSES = [
+  "triage",
   "open",
   "in_progress",
   "waiting",
@@ -58,6 +59,7 @@ export type TicketCommentItem = {
 
 export const TICKET_ACTIVITY_ACTIONS = [
   "created",
+  "edited",
   "status_changed",
   "priority_changed",
   "assigned",
@@ -77,6 +79,7 @@ export type TicketActivityItem = {
 
 export type TicketStats = {
   total: number;
+  triage: number;
   open: number;
   inProgress: number;
   waiting: number;
@@ -109,6 +112,7 @@ export const PRIORITY_LABELS: Record<TicketPriority, string> = {
 };
 
 export const STATUS_LABELS: Record<TicketStatus, string> = {
+  triage: "Por revisar",
   open: "Abierto",
   in_progress: "En progreso",
   waiting: "En espera",

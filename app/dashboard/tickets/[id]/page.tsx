@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { TicketDetailPanel } from "@/components/ticket-detail-panel";
-import { hasTicketPermission } from "@/lib/permissions";
+import { getTicketVisibilityMode, hasTicketPermission } from "@/lib/permissions";
 import { getActiveOrgContext } from "@/lib/session";
 import type {
   TicketActivityItem,
@@ -34,14 +34,14 @@ async function TicketDetailLoader({
   }
 
   const { id } = await params;
-  const canReadAll = hasTicketPermission(currentMemberRole, "read_all");
-  const canSeeInternal = hasTicketPermission(currentMemberRole, "comment");
+  const visibilityMode = getTicketVisibilityMode(currentMemberRole);
+  const canSeeInternal = hasTicketPermission(currentMemberRole, "internal_note");
 
   const dbTicket = await getTicketById(
     activeOrganization.id,
     id,
     session.user.id,
-    canReadAll,
+    visibilityMode,
   );
 
   if (!dbTicket) {
